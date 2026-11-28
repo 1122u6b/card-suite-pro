@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>NovaPass 云控代装机与商业授权总控台</title>
+  <style>
+    :root {
+      --bg: #0b100e;
+      --surface: #131c18;
+      --surface-2: #192520;
+      --line: rgba(235, 244, 239, 0.10);
+      --ink: #edf4f0;
+      --ink-2: #b4c5bc;
+      --muted: #76887f;
+      --primary: #22b57e;
+      --primary-ink: #05140e;
+      --primary-soft: rgba(34, 181, 126, 0.14);
+      --warn: #eab308;
+      --bad: #f87171;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(900px 500px at 10% -10%, rgba(34,181,126,0.14), transparent 60%), var(--bg); color: var(--ink); font: 14px/1.6 var(--font); }
+    [hidden] { display: none !important; }
+    .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    .wrap { max-width: 1380px; margin: 0 auto; padding: 26px 24px 64px; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 19px; font-weight: 800; white-space: nowrap; }
+    .badge-logo { padding: 5px 10px; border-radius: 9px; background: var(--primary); color: var(--primary-ink); font-size: 12px; font-weight: 800; letter-spacing: 0.06em; }
+    .tabs { display: flex; gap: 8px; }
+    .tab { height: 38px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .tab.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); font-weight: 700; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 22px 24px; margin-bottom: 18px; }
+    h2 { margin: 0 0 6px; font-size: 17px; font-weight: 700; }
+    .sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; align-items: end; }
+    label { display: block; font-size: 12.5px; color: var(--ink-2); margin-bottom: 6px; font-weight: 600; }
+    input, select, textarea { width: 100%; background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 11px; padding: 10px 13px; font: inherit; outline: none; }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    textarea { min-height: 110px; font-family: ui-monospace, monospace; font-size: 12.5px; }
+    .btn { height: 40px; padding: 0 18px; border-radius: 11px; border: 0; background: var(--primary); color: var(--primary-ink); font-weight: 700; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+    .btn.sec { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); font-weight: 600; }
+    .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+    .btn.danger { background: rgba(248,113,113,0.16); color: var(--bad); border: 1px solid rgba(248,113,113,0.3); }
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+    .mode-box { border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 18px; background: var(--surface-2); cursor: pointer; text-align: left; color: var(--ink); }
+    .mode-box.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+    .mode-box b { display: block; font-size: 15px; margin-bottom: 4px; }
+    .mode-box span { font-size: 12.5px; color: var(--ink-2); }
+    .skins { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .skin-item { border: 1.5px solid var(--line); border-radius: 14px; padding: 12px; background: var(--surface-2); cursor: pointer; text-align: left; color: var(--ink); }
+    .skin-item.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+    .swatch { height: 44px; border-radius: 9px; margin-bottom: 8px; border: 1px solid rgba(255,255,255,0.2); }
+    .pair-box { margin-top: 16px; padding: 16px 18px; border-radius: 14px; border: 1.5px solid var(--primary); background: rgba(34,181,126,0.08); }
+    .pair-cmd { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #070b09; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); margin-top: 8px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 11px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; }
+    .tag { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: rgba(255,255,255,0.08); }
+    .tag.ok { background: rgba(34,181,126,0.16); color: #34d399; }
+    .tag.warn { background: rgba(234,179,8,0.16); color: #facc15; }
+    .tag.bad { background: rgba(248,113,113,0.16); color: #f87171; }
+    .pbar { width: 110px; height: 7px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
+    .pbar > i { display: block; height: 100%; background: var(--primary); }
+    .login-box { max-width: 400px; margin: 15vh auto; }
+    .toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--primary-ink); padding: 10px 20px; border-radius: 999px; font-weight: 700; z-index: 99; }
+    @media (max-width: 960px) { .grid2, .mode-grid, .skins { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 640px) { .grid2, .mode-grid, .skins { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="wrap" hidden>
+    <div class="card login-box">
+      <div class="brand" style="margin-bottom:18px"><span class="badge-logo">CLOUD MASTER</span><span>总控与商业授权中心</span></div>
+      <label for="pw">总控管理员密码</label>
+      <input id="pw" type="password" placeholder="请输入 MASTER_ADMIN_PASSWORD">
+      <div id="loginErr" style="color:var(--bad);margin-top:10px;font-size:13px"></div>
+      <button id="loginBtn" class="btn" style="width:100%;margin-top:16px">进入云控总台</button>
+    </div>
+  </div>
+
+  <div id="appView" class="wrap" hidden>
+    <header class="top">
+      <div class="brand">
+        <span class="badge-logo">CLOUD MASTER</span>
+        <span>NovaPass 云控代装机 &amp; Ed25519 授权总控台</span>
+      </div>
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-tab="provision">云控代装 / 老站纯换皮</button>
+        <button class="tab" data-tab="licenses">商业授权管理（域名 / 机器指纹）</button>
+      </div>
+      <button class="btn sec sm" id="logoutBtn">退出登录</button>
+    </header>
+
+    <main id="mainPane"></main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/master-assets/app.js"></script>
+</body>
+</html>

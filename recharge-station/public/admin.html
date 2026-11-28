@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN" data-edition="emerald" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <meta name="referrer" content="no-referrer" />
+  <title>充值站运营后台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d6b4b'/%3E%3Cpath d='M10 16.5l4 4 8-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/skin.css" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="login" class="login-wrap" hidden>
+    <div class="card login-card">
+      <div class="brand" style="margin-bottom:20px"><span class="brand-mark" data-ic="shield"></span><span>充值站运营后台</span></div>
+      <label for="pw">管理员密码</label>
+      <input id="pw" type="password" autocomplete="current-password" placeholder="请输入后台管理员密码">
+      <div id="loginMsg"></div>
+      <button id="loginBtn" class="btn lg mt" style="width:100%">安全登录</button>
+    </div>
+  </div>
+
+  <div id="app" class="admin-shell" hidden>
+    <aside class="card side">
+      <div class="brand"><span class="brand-mark" data-ic="shield"></span><span id="siteName">运营后台</span></div>
+      <nav class="nav" id="nav">
+        <button data-t="home" data-ic="home">运营总览</button>
+        <button data-t="cdk" data-ic="ticket">兑换码管理</button>
+        <button data-t="jobs" data-ic="list">订单管理</button>
+        <button data-t="cards" data-ic="card">卡台 · 卡片</button>
+        <button data-t="funds" data-ic="wallet">卡台 · 资金</button>
+        <button data-t="sheerid" data-ic="sparkles">学生认证通道</button>
+        <button data-t="cost" data-ic="percent">成本计算</button>
+        <button data-t="shop" data-ic="external">卡网对接</button>
+        <button data-t="set" data-ic="settings">系统设置 &amp; 授权</button>
+      </nav>
+      <div class="side-foot">
+        <span class="row" style="gap:6px"><span data-ic="shield"></span>系统与授权状态</span>
+        <b id="sideState" class="ok">正常运行</b>
+        <span id="sideTime"></span>
+      </div>
+    </aside>
+    <section class="main-col">
+      <div class="page-head">
+        <div><h1 id="pageTitle">运营总览</h1><p id="pageSub">数据驱动 · 透明运营 · 自动核销</p></div>
+        <div class="head-tools">
+          <span class="pill" id="licPill"></span>
+          <span class="pill" id="clock"></span>
+          <span class="pill" id="modeTag"></span>
+          <button class="pill" id="admThemeBtn" type="button"></button>
+          <a class="pill" href="/" target="_blank" rel="noopener"><span data-ic="external"></span>打开前台</a>
+          <a class="pill" href="#" id="logout"><span data-ic="logout"></span>退出</a>
+        </div>
+      </div>
+      <div id="pane"></div>
+    </section>
+  </div>
+
+  <!-- 敏感操作二次密码确认弹窗 -->
+  <div id="pwModal" class="modal-mask" hidden>
+    <div class="modal-box">
+      <h2 style="margin-bottom:6px">敏感操作安全验证</h2>
+      <p class="small muted" id="pwModalDesc" style="margin:0 0 14px">修改核心配置或作废资产前，请再次输入后台管理员密码确认。</p>
+      <input id="pwModalInput" type="password" autocomplete="current-password" placeholder="请输入管理员密码确认">
+      <div class="row mt" style="justify-content:flex-end">
+        <button class="btn sec sm" id="pwModalCancel" type="button">取消</button>
+        <button class="btn sm" id="pwModalOk" type="button">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/icons.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>

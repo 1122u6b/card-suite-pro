@@ -1,0 +1,14 @@
+{
+  "name": "novapass-recharge-station",
+  "version": "2.0.0",
+  "private": true,
+  "description": "NovaPass 自助充值与认证工作台（零第三方依赖 · Ed25519 商业授权版）",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

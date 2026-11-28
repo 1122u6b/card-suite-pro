@@ -1,0 +1,6 @@
+node_modules/
+.env
+recharge-station/data/
+cloud-master/data/
+*.log
+.DS_Store

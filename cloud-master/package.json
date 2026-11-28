@@ -1,0 +1,13 @@
+{
+  "name": "novapass-cloud-master",
+  "version": "2.0.0",
+  "private": true,
+  "description": "NovaPass 云控代装机与 Ed25519 商业授权总控面板（服务端私有部署 · 源码零落地）",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

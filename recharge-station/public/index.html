@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-edition="emerald" data-theme="light" data-nav-variant="top-capsule">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>自助升级中心</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d6b4b'/%3E%3Cpath d='M10 16.5l4 4 8-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <script>try{const t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="/skin.css" />
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/front.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="head">
+      <div class="head-left">
+        <a class="wm" href="#upgrade">
+          <span class="brand-mark">VIP</span>
+          <span class="wm-title"><b id="wmName">自助升级中心<i></i></b></span>
+        </a>
+      </div>
+
+      <nav class="tool-dock" id="toolDock" aria-label="自助服务导航">
+        <button class="dock-item on" data-go="redeem" type="button"><span data-ic="clipboard"></span><span>卡密兑换</span></button>
+        <button class="dock-item" data-go="lookup" type="button"><span data-ic="search"></span><span>查询兑换码</span></button>
+        <button class="dock-item" data-go="subscription" type="button"><span data-ic="badge"></span><span>订阅查询</span></button>
+        <button class="dock-item" data-go="half" type="button"><span data-ic="percent"></span><span>Plus 半价</span></button>
+        <button class="dock-item" data-go="2fa" type="button"><span data-ic="key"></span><span>2FA 验证码</span></button>
+      </nav>
+
+      <div class="head-right">
+        <span class="sys-dot" id="sysDot"><i></i><span id="sysTxt">在线</span></span>
+        <a class="shop-back-pill" id="shopLink" href="#" hidden target="_blank" rel="noopener">← 发卡商城</a>
+        <button class="theme-pill" id="themeBtn" type="button"></button>
+      </div>
+    </header>
+
+    <div id="licBanner" class="banner lock" hidden></div>
+    <div id="maint" class="banner" hidden></div>
+    <nav class="stepper" id="stepper" aria-label="升级步骤"></nav>
+    <main id="view"></main>
+    <footer class="foot">© <span id="year"></span> <span id="siteName2">自助升级中心</span> · 安全自助核销工作台</footer>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/icons.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
