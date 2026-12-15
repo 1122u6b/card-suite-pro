@@ -92,9 +92,22 @@ async function pingMaster() {
   if (!doc || !doc.payload || !doc.payload.license_id) return;
   heartbeatState.last_check_at = new Date().toISOString();
   try {
+    const crypto = require('crypto');
+    const mhash = licCrypto.computeMachineHash();
+    const ts = Date.now();
+    const actSec = String(doc.activation_secret || process.env.LICENSE_ACTIVATION_SECRET || '').trim();
+    const activation_proof = actSec
+      ? crypto.createHmac('sha256', actSec).update(`${doc.payload.license_id}:${mhash}:${ts}`).digest('hex')
+      : '';
+    const license_sig_hash = doc.signature
+      ? crypto.createHash('sha256').update(String(doc.signature)).digest('hex')
+      : '';
     const body = {
       license_id: doc.payload.license_id,
-      machine_hash: licCrypto.computeMachineHash(),
+      machine_hash: mhash,
+      ts,
+      activation_proof,
+      license_sig_hash,
       role: 'redeem',
       version: '2.0.0',
     };
@@ -110,7 +123,7 @@ async function pingMaster() {
     // 校验总控心跳回包的 Ed25519 签名，防止中间人伪造吊销包！
     if (j.statement && j.signature && pubKey) {
       const msg = Buffer.from(licCrypto.canonicalPayload(j.statement), 'utf8');
-      const ok = require('crypto').verify(null, msg, pubKey, Buffer.from(String(j.signature), 'base64'));
+      const ok = crypto.verify(null, msg, pubKey, Buffer.from(String(j.signature), 'base64'));
       if (ok && j.statement.license_id === doc.payload.license_id) {
         if (j.statement.revoked === true) {
           heartbeatState.revoked = true;
@@ -120,13 +133,13 @@ async function pingMaster() {
           heartbeatState.revoke_reason = '';
           heartbeatState.last_ok_at = new Date().toISOString();
           heartbeatState.last_error = '';
-          // 若总控端刚刚完成了首次机器绑定并下发了带 machine_hash 的更新版签名证书，自动落盘加固
           if (j.updated_license && j.updated_license.payload && j.updated_license.signature) {
             const v2 = licCrypto.verifyLicense(j.updated_license, pubKey);
             if (v2.valid) {
               try {
-                fs.writeFileSync(cfg.LICENSE_FILE, JSON.stringify(j.updated_license, null, 2), { mode: 0o600 });
-                cachedDoc = j.updated_license;
+                const persisted = actSec ? { ...j.updated_license, activation_secret: actSec } : j.updated_license;
+                fs.writeFileSync(cfg.LICENSE_FILE, JSON.stringify(persisted, null, 2), { mode: 0o600 });
+                cachedDoc = persisted;
               } catch { /* ignore */ }
             }
           }

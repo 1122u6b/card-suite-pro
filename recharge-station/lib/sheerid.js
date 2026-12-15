@@ -35,14 +35,112 @@ const maskKey = (k) => {
   return s.slice(0, 4) + '••••' + s.slice(-4);
 };
 
+const dns = require('dns').promises;
+const net = require('net');
+
+function isBlockedPrivateIp(ip, { allowLoopback = false } = {}) {
+  const h = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h.startsWith('::ffff:')) return isBlockedPrivateIp(h.slice(7), { allowLoopback });
+  const ver = net.isIP(h);
+  if (ver === 4) {
+    const p = h.split('.').map(Number);
+    if (p[0] === 127) return !allowLoopback;
+    if (p[0] === 0 || p[0] === 10) return true;
+    if (p[0] === 169 && p[1] === 254) return true;
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+    if (p[0] === 192 && p[1] === 168) return true;
+    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true;
+    if (p[0] >= 224) return true;
+    return false;
+  }
+  if (ver === 6) {
+    if (h === '::1') return !allowLoopback;
+    if (h === '::' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb')) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+function validateSafeApiBaseSync(rawUrl) {
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  let u;
+  try { u = new URL(clean); } catch {
+    throw new Error('认证通道接口地址需为完整的 http(s):// 地址');
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new Error('认证通道接口地址仅支持 http(s):// 协议');
+  }
+  if (u.username || u.password) {
+    throw new Error('认证通道接口地址禁止包含内嵌账号密码');
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLive = String((db.settings && db.settings.mode) || cfg.MODE || 'mock') === 'live';
+  const allowLoopback = !isLive;
+  if (isLive && u.protocol !== 'https:') {
+    throw new Error('正式模式下认证通道接口必须使用 https:// 协议');
+  }
+  if (!host || host === 'metadata.google.internal' || host === 'metadata' || host.endsWith('.internal') || host.endsWith('.local') || /^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+    throw new Error('认证通道接口地址命中内网/元数据保护规则，已拦截');
+  }
+  if (host === 'localhost') {
+    if (!allowLoopback) throw new Error('正式模式禁止将认证通道指向本机回环地址');
+  } else if (net.isIP(host)) {
+    if (isBlockedPrivateIp(host, { allowLoopback })) {
+      throw new Error('认证通道接口地址禁止指向受保护内网或链路本地 IP');
+    }
+  }
+  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+}
+
+async function assertSafeOutboundBaseAsync(baseUrl) {
+  const clean = validateSafeApiBaseSync(baseUrl);
+  if (!clean) throw new SrdError('请先填写学生认证通道接口地址（API Base）', { status: 400, code: 'missing_api_base' });
+  const u = new URL(clean);
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLive = String((db.settings && db.settings.mode) || cfg.MODE || 'mock') === 'live';
+  const allowLoopback = !isLive;
+  if (!net.isIP(host) && host !== 'localhost') {
+    const addrs = await dns.lookup(host, { all: true, verbatim: true });
+    if (!Array.isArray(addrs) || !addrs.length) {
+      throw new SrdError('认证通道域名无法解析', { status: 502, network: true });
+    }
+    for (const entry of addrs) {
+      if (isBlockedPrivateIp(entry.address, { allowLoopback })) {
+        throw new SrdError('认证通道域名解析至内网或受保护 IP，已触发 SSRF 拦截', { status: 403, code: 'ssrf_blocked' });
+      }
+    }
+  }
+  return clean;
+}
+
 function apiBase() {
   const b = String((db.settings && db.settings.sheerid_api_base) || cfg.SHEERID_API_BASE || '').trim().replace(/\/+$/, '');
   return b;
 }
 
 function setApiBase(url) {
-  const clean = String(url || '').trim().replace(/\/+$/, '');
-  if (clean && !/^https?:\/\/[^\s/]+/i.test(clean)) throw new Error('认证通道接口地址需为完整的 http(s):// 地址');
+  const clean = validateSafeApiBaseSync(url);
+  const prev = apiBase();
+  let prevOrigin = '';
+  let nextOrigin = '';
+  try { prevOrigin = prev ? new URL(prev).origin : ''; } catch {}
+  try { nextOrigin = clean ? new URL(clean).origin : ''; } catch {}
+  // 切换接口域名时自动停用旧域名下已保存的次卡密钥，防止后台密钥被重定向泄漏到新域名
+  if (prevOrigin && nextOrigin && prevOrigin !== nextOrigin && db.sheerid_cards) {
+    for (const c of Object.values(db.sheerid_cards)) {
+      if (!c) continue;
+      if (!c.from_env) {
+        c.key_enc = '';
+        c.invalid = true;
+      }
+      c.enabled = false;
+      c.last_error = '接口域名已变更，请重新录入对应平台的次卡密钥（防跨域名泄漏保护）';
+    }
+  }
   db.settings.sheerid_api_base = clean;
   save();
   return clean;
@@ -114,8 +212,7 @@ function parseRetryAfter(res) {
 }
 
 async function request(apiKey, method, path, body, { timeoutMs = 20000 } = {}) {
-  const base = apiBase();
-  if (!base) throw new SrdError('请先填写学生认证通道接口地址（API Base）', { status: 400, code: 'missing_api_base' });
+  const base = await assertSafeOutboundBaseAsync(apiBase());
   if (!apiKey) throw new SrdError('未配置学生认证次卡密钥', { status: 401, code: 'invalid_api_key' });
   let res, text;
   try {
@@ -245,7 +342,20 @@ function adminView() {
 }
 
 async function addCard({ name, api_key, cost_cny, api_base }) {
-  if (api_base !== undefined && String(api_base).trim()) setApiBase(api_base);
+  if (api_base !== undefined && String(api_base).trim()) {
+    const nextBase = validateSafeApiBaseSync(api_base);
+    const curBase = apiBase();
+    if (curBase) {
+      let curOrigin = '';
+      let nextOrigin = '';
+      try { curOrigin = new URL(curBase).origin; } catch {}
+      try { nextOrigin = new URL(nextBase).origin; } catch {}
+      if (curOrigin && nextOrigin && curOrigin !== nextOrigin) {
+        throw new Error('接口域名已存在，如需更换认证平台域名请先通过「保存接口地址」（二次密码确认）修改');
+      }
+    }
+    setApiBase(nextBase);
+  }
   const key = normApiKey(api_key);
   if (!key || key.length < 8 || key.length > 512 || /\s/.test(key)) throw new Error('请粘贴完整的认证次卡 API 密钥（不含空格）');
   const h = keyHash(key);

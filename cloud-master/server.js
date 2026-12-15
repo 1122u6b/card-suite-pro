@@ -22,12 +22,77 @@ const ADMIN_PATH = ('/' + String(process.env.MASTER_ADMIN_PATH || '/master-conso
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const sessions = new Map();
+const loginFails = new Map();
 const SESSION_TTL = 12 * 3600e3;
+const MAX_SESSIONS = 500;
+const LOGIN_WINDOW_MS = 15 * 60e3;
+const LOGIN_MAX_FAILS = 8;
+const DOMAIN_RE = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
+const SAFE_HOST_HDR_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
 
 function safeEq(a, b) {
   const x = crypto.createHash('sha256').update(String(a)).digest();
   const y = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(x, y);
+}
+
+function clientIp(req) {
+  return String(req.headers['x-real-ip'] || req.socket.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '').trim();
+}
+
+function pruneSessions(now = Date.now()) {
+  for (const [k, exp] of sessions) {
+    if (exp < now) sessions.delete(k);
+  }
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldest = sessions.keys().next().value;
+    if (!oldest) break;
+    sessions.delete(oldest);
+  }
+}
+
+function checkLoginLimit(ip) {
+  const now = Date.now();
+  if (loginFails.size > 4000) {
+    for (const [k, rec] of loginFails) {
+      if (now - rec.start > LOGIN_WINDOW_MS) loginFails.delete(k);
+    }
+  }
+  const rec = loginFails.get(ip);
+  if (!rec || now - rec.start > LOGIN_WINDOW_MS) return true;
+  return rec.count < LOGIN_MAX_FAILS;
+}
+
+function recordLoginFail(ip) {
+  const now = Date.now();
+  const rec = loginFails.get(ip);
+  if (!rec || now - rec.start > LOGIN_WINDOW_MS) {
+    loginFails.set(ip, { start: now, count: 1 });
+  } else {
+    rec.count += 1;
+  }
+}
+
+function validateDomainInput(raw, fieldLabel) {
+  const s = String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!s) return '';
+  if (!DOMAIN_RE.test(s)) {
+    const e = new Error(`${fieldLabel}域名格式不合法（请填纯域名，如 shop.example.com）`);
+    e.status = 400;
+    throw e;
+  }
+  return s;
+}
+
+function validatePortInput(raw, fallback = '8080') {
+  const s = String(raw || fallback).trim();
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) {
+    const e = new Error('后端监听端口必须在 1024~65535 之间');
+    e.status = 400;
+    throw e;
+  }
+  return String(n);
 }
 
 function send(res, status, body, headers = {}) {
@@ -65,7 +130,8 @@ async function readJson(req) {
 function inferMasterUrl(req) {
   if (process.env.MASTER_PUBLIC_URL) return process.env.MASTER_PUBLIC_URL.replace(/\/+$/, '');
   const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-  const host = req.headers.host || `127.0.0.1:${PORT}`;
+  const rawHost = String(req.headers.host || '').trim();
+  const host = SAFE_HOST_HDR_RE.test(rawHost) ? rawHost : `127.0.0.1:${PORT}`;
   return `${proto}://${host}`;
 }
 
@@ -77,6 +143,20 @@ function requireAdmin(req) {
     const e = new Error('总控登录已过期，请重新登录');
     e.status = 401;
     throw e;
+  }
+  const method = String(req.method || 'GET').toUpperCase();
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const origin = String(req.headers.origin || '').trim();
+    const host = String(req.headers.host || '').trim().toLowerCase();
+    if (origin && host) {
+      let originHost = '';
+      try { originHost = new URL(origin).host.toLowerCase(); } catch {}
+      if (originHost !== host) {
+        const e = new Error('跨站请求来源校验未通过');
+        e.status = 403;
+        throw e;
+      }
+    }
   }
 }
 
@@ -116,17 +196,18 @@ async function handle(req, res) {
     store.save();
 
     const innerScript = scriptsGen.generateProvisionScript({
-      masterUrl: inferMasterUrl(req),
+      masterUrl: task.master_url || inferMasterUrl(req),
       task,
       licenseRec: lic,
     });
+    const safeInner = String(innerScript).replace(/__NOVAPASS_PAYLOAD_EOF__/g, '__NOVAPASS_PAYLOAD_ESC__');
     // 包装一层落地临时文件执行器，使管道模式 curl | sudo bash 也能完整触发文件级 shred -u 自毁
     const wrapper = `#!/usr/bin/env bash
 set -euo pipefail
 NP_TMP="$(mktemp /tmp/.np-exec.XXXXXX.sh)"
 chmod 700 "$NP_TMP"
 cat > "$NP_TMP" <<'__NOVAPASS_PAYLOAD_EOF__'
-${innerScript}
+${safeInner}
 __NOVAPASS_PAYLOAD_EOF__
 bash "$NP_TMP"
 `;
@@ -157,7 +238,7 @@ bash "$NP_TMP"
     return send(res, 200, { ok: true });
   }
 
-  // 4) 客户站点商业授权心跳验签与首次机器指纹自动绑定端点
+  // 4) 客户站点商业授权心跳验签与受控首次机器指纹绑定端点
   if (req.method === 'POST' && p === '/api/v1/license/heartbeat') {
     const b = await readJson(req);
     const lid = String(b.license_id || '');
@@ -168,7 +249,7 @@ bash "$NP_TMP"
       return send(res, 200, signed);
     }
     rec.last_heartbeat_at = new Date().toISOString();
-    rec.last_ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    rec.last_ip = clientIp(req);
 
     if (rec.revoked) {
       store.save();
@@ -182,6 +263,22 @@ bash "$NP_TMP"
     let updated_license = null;
     if (mhash) {
       if (!rec.machine_hash) {
+        // 首次绑定机器指纹必须校验服务端私有 activation_secret HMAC 证明，防止外部抢注劫持
+        let proofOk = false;
+        const reqTs = Number(b.ts || 0);
+        const tsValid = Number.isFinite(reqTs) && Math.abs(Date.now() - reqTs) <= 5 * 60e3;
+        if (rec.activation_secret) {
+          if (tsValid && typeof b.activation_proof === 'string' && b.activation_proof.length === 64) {
+            const expected = crypto.createHmac('sha256', rec.activation_secret).update(`${lid}:${mhash}:${reqTs}`).digest('hex');
+            proofOk = safeEq(b.activation_proof, expected);
+          }
+        } else if (rec.signed_doc && rec.signed_doc.signature && typeof b.license_sig_hash === 'string' && b.license_sig_hash.length === 64) {
+          const expectedSigHash = crypto.createHash('sha256').update(String(rec.signed_doc.signature)).digest('hex');
+          proofOk = safeEq(b.license_sig_hash, expectedSigHash);
+        }
+        if (!proofOk) {
+          return send(res, 403, { ok: false, message: 'missing or invalid license activation proof' });
+        }
         rec.machine_hash = mhash;
         store.resignLicense(rec);
         updated_license = rec.signed_doc;
@@ -202,13 +299,20 @@ bash "$NP_TMP"
 
   // 5) 总控管理后台 API
   if (req.method === 'POST' && p === '/api/master/login') {
+    const ip = clientIp(req);
+    if (!checkLoginLimit(ip)) {
+      return send(res, 429, { message: '登录尝试过于频繁，请 15 分钟后再试' });
+    }
     const b = await readJson(req);
     if (!ADMIN_PASSWORD || ADMIN_PASSWORD.startsWith('change_me')) {
       return send(res, 403, { message: '请先在 .env 中设置强密码 MASTER_ADMIN_PASSWORD' });
     }
     if (!safeEq(b.password || '', ADMIN_PASSWORD)) {
+      recordLoginFail(ip);
       return send(res, 401, { message: '总控密码错误' });
     }
+    loginFails.delete(ip);
+    pruneSessions();
     const tok = crypto.randomBytes(24).toString('base64url');
     sessions.set(tok, Date.now() + SESSION_TTL);
     return send(res, 200, { token: tok });
@@ -227,12 +331,15 @@ bash "$NP_TMP"
         master_url: inferMasterUrl(req),
         public_key_pem: store.keys.publicKeyPem,
         skins: Object.values(SKINS).map((s) => ({ key: s.key, name: s.name, badge: s.badge, desc: s.desc, navVariant: s.navVariant })),
-        licenses: Object.values(store.db.licenses).sort((a, b) => (a.issued_at < b.issued_at ? 1 : -1)),
+        licenses: Object.values(store.db.licenses).sort((a, b) => (a.issued_at < b.issued_at ? 1 : -1)).map((l) => ({
+          ...l,
+          activation_secret: undefined,
+        })),
         tasks: Object.values(store.db.tasks).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 50).map((t) => ({
           ...t,
           secret: undefined,
           pair_command: !t.pair_used && Date.parse(t.pair_expires_at) > Date.now()
-            ? `curl -fsSL ${inferMasterUrl(req)}/pair/${t.pair_token} | sudo bash`
+            ? `curl -fsSL ${t.master_url || inferMasterUrl(req)}/pair/${t.pair_token} | sudo bash`
             : '',
         })),
       });
@@ -240,11 +347,13 @@ bash "$NP_TMP"
 
     if (req.method === 'POST' && p === '/api/master/licenses') {
       const b = await readJson(req);
-      if (!b.shop_domain && !b.redeem_domain) {
+      const cleanShop = validateDomainInput(b.shop_domain, '卡网');
+      const cleanRedeem = validateDomainInput(b.redeem_domain, '充值站');
+      if (!cleanShop && !cleanRedeem) {
         return send(res, 400, { message: '请至少填写卡网域名或充值站域名之一' });
       }
-      const rec = store.issueLicense(b);
-      return send(res, 200, rec);
+      const rec = store.issueLicense({ ...b, shop_domain: cleanShop, redeem_domain: cleanRedeem });
+      return send(res, 200, { ...rec, activation_secret: undefined });
     }
 
     if (req.method === 'POST' && p === '/api/master/licenses/toggle-revoke') {
@@ -254,7 +363,7 @@ bash "$NP_TMP"
       rec.revoked = !!b.revoked;
       rec.revoke_reason = rec.revoked ? String(b.reason || '管理员在总控后台手动吊销').slice(0, 120) : '';
       store.save();
-      return send(res, 200, rec);
+      return send(res, 200, { ...rec, activation_secret: undefined });
     }
 
     if (req.method === 'POST' && p === '/api/master/licenses/unbind-machine') {
@@ -263,15 +372,20 @@ bash "$NP_TMP"
       if (!rec) return send(res, 404, { message: '授权不存在' });
       rec.machine_hash = '';
       store.resignLicense(rec);
-      return send(res, 200, rec);
+      return send(res, 200, { ...rec, activation_secret: undefined });
     }
 
     if (req.method === 'GET' && (m = p.match(/^\/api\/master\/licenses\/([A-Za-z0-9_-]+)\/files$/))) {
       const rec = store.db.licenses[m[1]];
       if (!rec) return send(res, 404, { message: '授权不存在' });
-      const edition = url.searchParams.get('edition') || rec.default_skin || 'emerald';
+      const rawEd = url.searchParams.get('edition') || rec.default_skin || 'emerald';
+      const edition = Object.hasOwn(SKINS, rawEd) ? rawEd : 'emerald';
+      const serverLicenseDoc = {
+        ...rec.signed_doc,
+        ...(rec.activation_secret ? { activation_secret: rec.activation_secret } : {}),
+      };
       return send(res, 200, {
-        license_json: JSON.stringify(rec.signed_doc, null, 2),
+        license_json: JSON.stringify(serverLicenseDoc, null, 2),
         master_public_pem: store.keys.publicKeyPem,
         suite_skin_js: scriptsGen.buildSuiteSkinJs({
           edition,
@@ -283,16 +397,18 @@ bash "$NP_TMP"
 
     if (req.method === 'POST' && p === '/api/master/tasks') {
       const b = await readJson(req);
+      const inShopDomain = b.shop_domain ? validateDomainInput(b.shop_domain, '卡网') : '';
+      const inRedeemDomain = b.redeem_domain ? validateDomainInput(b.redeem_domain, '充值站') : '';
+      const cleanDjPort = validatePortInput(b.dj_port, '8080');
       let lic = b.license_id ? store.db.licenses[String(b.license_id)] : null;
       if (!lic) {
-        // 支持创建装机任务时自动签发一张匹配的绑定域名授权书
-        if (!b.shop_domain && !b.redeem_domain) return send(res, 400, { message: '请选择已有授权或填写要绑定的域名' });
+        if (!inShopDomain && !inRedeemDomain) return send(res, 400, { message: '请选择已有授权或填写要绑定的域名' });
         lic = store.issueLicense({
           customer: b.customer || '代装客户',
-          shop_domain: b.shop_domain || '',
-          redeem_domain: b.redeem_domain || '',
+          shop_domain: inShopDomain,
+          redeem_domain: inRedeemDomain,
           scope: b.mode === 'reskin' ? 'reskin_only' : 'full_suite',
-          default_skin: b.edition || 'emerald',
+          default_skin: Object.hasOwn(SKINS, b.edition) ? b.edition : 'emerald',
           expires_days: b.expires_days || 0,
         });
       }
@@ -304,20 +420,22 @@ bash "$NP_TMP"
       const edition = Object.hasOwn(SKINS, b.edition) ? b.edition : (lic.default_skin || 'emerald');
       const mode = b.mode === 'reskin' ? 'reskin' : 'fresh';
       const nowIso = new Date().toISOString();
+      const masterUrl = inferMasterUrl(req);
       const task = {
         id,
         pair_token,
         pair_expires_at: new Date(Date.now() + 15 * 60e3).toISOString(),
         pair_used: false,
         secret,
+        master_url: masterUrl,
         license_id: lic.license_id,
         customer: lic.customer,
         mode,
         edition,
-        shop_domain: b.shop_domain || lic.shop_domain || '',
-        redeem_domain: b.redeem_domain || lic.redeem_domain || '',
+        shop_domain: inShopDomain || lic.shop_domain || '',
+        redeem_domain: inRedeemDomain || lic.redeem_domain || '',
         epay_allow_ips: String(b.epay_allow_ips || '').trim(),
-        dj_port: String(b.dj_port || '8080').trim(),
+        dj_port: cleanDjPort,
         status: 'pending',
         pct: 0,
         logs: [{ ts: nowIso, msg: `已创建${mode === 'reskin' ? '「存量老站无损纯换皮」' : '「空服务器全新四件套装机」'}任务，等待目标服务器连接` }],
@@ -328,7 +446,6 @@ bash "$NP_TMP"
       store.db.tasks[id] = task;
       store.save();
 
-      const masterUrl = inferMasterUrl(req);
       const pairCommand = `curl -fsSL ${masterUrl}/pair/${pair_token} | sudo bash`;
 
       // 若填写了 SSH 直连信息，立即在后台异步发起远程推送

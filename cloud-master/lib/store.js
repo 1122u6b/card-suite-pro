@@ -69,6 +69,7 @@ function issueLicense({ customer, shop_domain, redeem_domain, scope = 'full_suit
     expires_at,
   }, keys.privateKeyPem);
 
+  const activation_secret = crypto.randomBytes(24).toString('base64url');
   const rec = {
     ...signed.payload,
     note: String(note || '').slice(0, 200),
@@ -76,6 +77,7 @@ function issueLicense({ customer, shop_domain, redeem_domain, scope = 'full_suit
     revoke_reason: '',
     last_heartbeat_at: null,
     last_ip: '',
+    activation_secret,
     signed_doc: signed,
   };
   db.licenses[license_id] = rec;
