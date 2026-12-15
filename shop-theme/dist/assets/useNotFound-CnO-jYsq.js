@@ -1,0 +1,1 @@
+import{l as r,u as n}from"./index-CijpJ_ef.js";import{f as a}from"./vendor-vue-i18n-BZPoQcCR.js";function m(){const t=r(),e=n();return{brandSiteName:a(()=>{const o=String(e.config?.brand?.site_name||"").trim();return o!==""?o:"Dujiao-Next"}),goBack:()=>{if(window.history.length>1){t.back();return}t.push("/")}}}export{m as u};

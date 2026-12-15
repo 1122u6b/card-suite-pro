@@ -258,9 +258,13 @@
       }
       const cr = e.target.closest('[data-cred]');
       if (cr) {
-        const t = state.tasks.find((x) => x.id === cr.dataset.cred);
-        if (t && t.credentials) {
-          $('#credBox').innerHTML = `<div class="pair-box"><b>任务 ${esc(t.id)} 交付凭据（请妥善发给客户）</b><pre class="mono" style="margin:8px 0 0;white-space:pre-wrap;font-size:12.5px">${esc(JSON.stringify(t.credentials, null, 2))}</pre></div>`;
+        try {
+          const r = await api(`/tasks/${encodeURIComponent(cr.dataset.cred)}/credentials`);
+          if (r && r.credentials) {
+            $('#credBox').innerHTML = `<div class="pair-box"><b>任务 ${esc(cr.dataset.cred)} 交付凭据（静态加密解密读取 · 请妥善发给客户）</b><pre class="mono" style="margin:8px 0 0;white-space:pre-wrap;word-break:break-all;font-size:12.5px">${esc(JSON.stringify(r.credentials, null, 2))}</pre></div>`;
+          }
+        } catch (err) {
+          toast(err.message);
         }
       }
     };

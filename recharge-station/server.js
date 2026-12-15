@@ -232,7 +232,12 @@ function requireAdmin(req) {
   sess.idleExp = now + SESSION_IDLE;
 }
 function requireSecondaryConfirm(req) {
-  const pw = decodeURIComponent(String(req.headers['x-confirm-password'] || ''));
+  let pw = '';
+  try {
+    pw = decodeURIComponent(String(req.headers['x-confirm-password'] || ''));
+  } catch {
+    throw new core.Biz('bad_confirm_password', '确认密码编码格式不合法，请重新输入。', 400);
+  }
   if (!pw || !safeEq(pw, cfg.ADMIN_PASSWORD)) {
     throw new core.Biz('confirm_password_required', '敏感操作需验证管理员密码，请重新输入确认密码。', 403);
   }
@@ -593,7 +598,7 @@ async function handle(req, res) {
   }
 
   if (p.startsWith('/api/v1/upstream/')) {
-    const lic = licenseGuard.checkRequest({ headers: { host: '127.0.0.1' } }, activeEdition());
+    const lic = licenseGuard.checkInstalledLicense(activeEdition());
     if (!lic.valid) return send(res, 403, { ok: false, error_code: 'license_invalid', error_message: lic.reason });
     const raw = await readBody(req);
     const r = await upstream.handle(req.method, p, url.searchParams, req.headers, raw, clientIp(req));

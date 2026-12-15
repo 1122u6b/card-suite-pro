@@ -3,7 +3,7 @@ window.__SUITE_CONFIG__ = window.__SUITE_CONFIG__ || {
   edition: 'emerald', // emerald(翡翠鎏金) | cobalt(冰川曜石) | celadon(青瓷云母) | bronze(黑金香槟)
   forceClassic: true,
   redeemUrl: '',
-  requireLicense: false,
+  requireLicense: true,
   publicKeyDerB64: '',
   license: null,
 };

@@ -91,7 +91,7 @@
 
         <Popover v-model:open="langOpen">
           <PopoverTrigger as-child>
-            <Button variant="ghost" size="sm" class="hidden lg:inline-flex gap-1.5 text-muted-foreground shrink-0">
+            <Button variant="ghost" size="sm" class="inline-flex gap-1 px-2 lg:px-3 lg:gap-1.5 text-muted-foreground shrink-0">
               <Languages class="w-4 h-4" />
               <span class="text-xs font-medium uppercase">{{ currentLocale }}</span>
             </Button>
@@ -183,6 +183,20 @@
             <LogOut class="shrink-0 opacity-60" />
             {{ t('navbar.logout') }}
           </Button>
+
+          <div class="pt-3 mt-3 border-t">
+            <div class="flex items-center gap-2 px-3 pb-2 text-xs font-semibold text-muted-foreground">
+              <Languages class="w-3.5 h-3.5 shrink-0" />
+              <span>{{ t('navbar.selectLanguage') }}</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 px-1">
+              <button v-for="lang in languages" :key="lang.code" type="button" @click="changeLanguage(lang.code)"
+                class="rounded-lg px-2 py-2 text-xs font-medium text-center transition-colors border"
+                :class="appStore.locale === lang.code ? 'bg-secondary text-foreground border-border font-semibold' : 'text-muted-foreground border-transparent hover:bg-accent hover:text-accent-foreground'">
+                {{ lang.name }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </Transition>

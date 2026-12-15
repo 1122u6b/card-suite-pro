@@ -1,5 +1,5 @@
 'use strict';
-// 原子化持久化存储：AES-256-GCM 主密钥分离 + 0600 临时文件 rename 防损坏
+// 原子化持久化存储：AES-256-GCM 主密钥分离 + 0600 临时文件 rename 防损坏 + 损坏自动备份拒绝覆盖
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -38,11 +38,24 @@ function decryptWith(hexKey, blob) {
 }
 
 let db;
-try {
-  db = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) };
-  db.settings = { ...DEFAULTS.settings, ...db.settings };
-} catch {
+if (!fs.existsSync(FILE)) {
   db = JSON.parse(JSON.stringify(DEFAULTS));
+} else {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('db.json root must be a JSON object');
+    }
+    db = { ...DEFAULTS, ...parsed };
+    db.settings = { ...DEFAULTS.settings, ...(parsed.settings || {}) };
+  } catch (err) {
+    const bak = `${FILE}.corrupt.${Date.now()}.bak`;
+    try {
+      fs.copyFileSync(FILE, bak);
+      fs.chmodSync(bak, 0o600);
+    } catch { /* best-effort backup */ }
+    throw new Error(`[recharge-station/store] db.json 损坏或无法解析，已备份至 ${bak} 并中止启动以防数据丢失：${err.message || err}`);
+  }
 }
 
 let masterHex = cfg.DATA_ENCRYPT_KEY;
@@ -69,7 +82,7 @@ let dirty = false;
 
 function flushSync() {
   dirty = false;
-  const tmp = FILE + '.tmp';
+  const tmp = `${FILE}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(db), { mode: 0o600 });
   try { fs.chmodSync(tmp, 0o600); } catch {}
   fs.renameSync(tmp, FILE);
@@ -82,7 +95,7 @@ function flushAsync() {
     if (!dirty) return;
     dirty = false;
     const data = JSON.stringify(db);
-    const tmp = `${FILE}.tmp.${process.pid}`;
+    const tmp = `${FILE}.tmp.${process.pid}.${Date.now()}`;
     await fs.promises.writeFile(tmp, data, { mode: 0o600 });
     try { await fs.promises.chmod(tmp, 0o600); } catch {}
     await fs.promises.rename(tmp, FILE);

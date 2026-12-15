@@ -1,1 +1,0 @@
-import{ar as r}from"./index-BopVR1Nw.js";import{r as s,f as u}from"./vendor-vue-i18n-iHrpoN3i.js";const c=r("buyNow",()=>{const e=s(null),t=u(()=>e.value!==null);return{item:e,hasItem:t,setItem:o=>{e.value={...o}},clear:()=>{e.value=null}}});export{c as u};

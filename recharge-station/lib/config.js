@@ -54,7 +54,7 @@ module.exports = {
   MODE: env.MODE === 'live' ? 'live' : 'mock',
   TRUST_PROXY: env.TRUST_PROXY === '1',
   PUBLIC_GUARD: env.PUBLIC_GUARD !== '0',
-  MOCK_SPEED: parseFloat(env.MOCK_SPEED || '1'),
+  MOCK_SPEED: (() => { const v = parseFloat(env.MOCK_SPEED || '1'); return Number.isFinite(v) && v > 0 ? v : 1; })(),
   REQUIRE_LICENSE: env.REQUIRE_LICENSE === '1',
   LICENSE_FILE: env.LICENSE_FILE ? path.resolve(ROOT, env.LICENSE_FILE) : path.join(DATA_DIR, 'license.json'),
   LICENSE_PUBKEY_FILE: env.LICENSE_PUBKEY_FILE ? path.resolve(ROOT, env.LICENSE_PUBKEY_FILE) : path.join(DATA_DIR, 'master-public.pem'),

@@ -233,6 +233,11 @@ for (const name of ["OrderDetail.vue", "GuestOrderDetail.vue"]) {
 ' "$WORK_DIR"
 
 echo "[build] Installing dependencies & building shop-theme/dist..."
+MASTER_KEY_JSON="$SCRIPT_DIR/../cloud-master/data/master-ed25519.json"
+if [ -z "${VITE_SUITE_VENDOR_PUBKEY_B64:-}" ] && [ -f "$MASTER_KEY_JSON" ]; then
+  VITE_SUITE_VENDOR_PUBKEY_B64="$(node -e 'try{const k=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(k.publicKeyDerB64)process.stdout.write(k.publicKeyDerB64);}catch{}' "$MASTER_KEY_JSON")"
+  export VITE_SUITE_VENDOR_PUBKEY_B64
+fi
 cd "$WORK_DIR"
 pnpm install --frozen-lockfile --prefer-offline || pnpm install
 pnpm run build

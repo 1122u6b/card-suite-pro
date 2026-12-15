@@ -38,27 +38,68 @@ const maskKey = (k) => {
 const dns = require('dns').promises;
 const net = require('net');
 
+function isPrivateIpv4Pair(a, b, allowLoopback) {
+  if (a === 127) return !allowLoopback;
+  if (a === 0 || a === 10 || a >= 224) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  return false;
+}
+
+function parseIpv6Canonical(raw) {
+  let s = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!s || s.includes('%') || net.isIP(s) !== 6) return null;
+  const lastColon = s.lastIndexOf(':');
+  if (lastColon !== -1 && s.slice(lastColon + 1).includes('.')) {
+    const p = s.slice(lastColon + 1).split('.').map(Number);
+    if (p.length !== 4 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return null;
+    const hi = ((p[0] << 8) | p[1]).toString(16);
+    const lo = ((p[2] << 8) | p[3]).toString(16);
+    s = `${s.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = halves.length === 2 ? 8 - left.length - right.length : 0;
+  if ((halves.length === 1 && left.length !== 8) || (halves.length === 2 && fill < 1)) return null;
+  const words = [...left, ...Array(fill).fill('0'), ...right].map((w) => parseInt(w, 16));
+  if (words.length !== 8 || words.some((w) => !Number.isInteger(w) || w < 0 || w > 0xffff)) return null;
+  return words;
+}
+
 function isBlockedPrivateIp(ip, { allowLoopback = false } = {}) {
   const h = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h) return true;
-  if (h.startsWith('::ffff:')) return isBlockedPrivateIp(h.slice(7), { allowLoopback });
+  if (!h || h.includes('%')) return true;
   const ver = net.isIP(h);
   if (ver === 4) {
     const p = h.split('.').map(Number);
-    if (p[0] === 127) return !allowLoopback;
-    if (p[0] === 0 || p[0] === 10) return true;
-    if (p[0] === 169 && p[1] === 254) return true;
-    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
-    if (p[0] === 192 && p[1] === 168) return true;
-    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true;
-    if (p[0] >= 224) return true;
-    return false;
+    if (p.length !== 4 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true;
+    return isPrivateIpv4Pair(p[0], p[1], allowLoopback);
   }
   if (ver === 6) {
-    if (h === '::1') return !allowLoopback;
-    if (h === '::' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb')) {
-      return true;
+    const w = parseIpv6Canonical(h);
+    if (!w) return true;
+    const zero6 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0;
+    if (zero6 && w[6] === 0 && w[7] === 1) return !allowLoopback;
+    if (zero6 && w[6] === 0 && w[7] === 0) return true;
+    // ::ffff:0:0/96 IPv4-mapped IPv6 (both dotted ::ffff:127.0.0.1 and hex ::ffff:7f00:1) & ::/96 IPv4-compatible
+    if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && (w[5] === 0xffff || w[5] === 0)) {
+      return isPrivateIpv4Pair((w[6] >> 8) & 0xff, w[6] & 0xff, allowLoopback);
     }
+    // 64:ff9b::/96 NAT64
+    if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) {
+      return isPrivateIpv4Pair((w[6] >> 8) & 0xff, w[6] & 0xff, allowLoopback);
+    }
+    // 2002::/16 6to4
+    if (w[0] === 0x2002) {
+      return isPrivateIpv4Pair((w[1] >> 8) & 0xff, w[1] & 0xff, allowLoopback);
+    }
+    if ((w[0] & 0xfe00) === 0xfc00 || (w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xff00) === 0xff00) return true;
+    if (w[0] === 0x2001 && (w[1] === 0x0db8 || w[1] === 0x0000)) return true;
     return false;
   }
   return true;
@@ -828,6 +869,7 @@ module.exports = {
   cardLedger,
   cancelJob,
   allCards,
+  isBlockedPrivateIp,
   _setSleep: (f) => { sleep = f; },
   _setPollWait: (ms) => { pollWait = ms; },
   _clearBatchCache: () => batchCache.clear(),

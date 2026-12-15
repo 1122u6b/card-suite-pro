@@ -238,6 +238,7 @@ pre.out { background: var(--line-soft); border: 1px solid var(--line); border-ra
 
 @media (max-width: 1280px) { .dash { grid-template-columns: 1fr 1fr; } .dash > :first-child { grid-column: 1 / -1; } .skin-cards { grid-template-columns: repeat(2, 1fr); } .srd-form { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 900px) {
+  body { background-attachment: scroll; }
   .admin-shell { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 14px; }
   .side { min-width: 0; position: static; height: auto; padding: 10px 12px; }
   .side .brand, .side-foot { display: none; }
@@ -245,4 +246,10 @@ pre.out { background: var(--line-soft); border: 1px solid var(--line); border-ra
   .nav button { padding: 8px 11px; font-size: 13px; }
   .nav button.on { box-shadow: none; }
   .dash, .dash2, .srd-steps, .grid2 { grid-template-columns: 1fr; }
+  input[type=text], input[type=password], input[type=number], input:not([type]), textarea, select { font-size: 16px; }
+}
+@media (max-width: 640px) {
+  .card { padding: 16px; }
+  .page-head h1 { font-size: 22px; white-space: normal; }
+  .skin-cards, .srd-form, .form { grid-template-columns: 1fr; }
 }

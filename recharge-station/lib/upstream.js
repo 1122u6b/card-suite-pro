@@ -2,6 +2,7 @@
 // Dujiao-Next 官方供货上游协议（HMAC-SHA256 + 防 SSRF 回调白名单 + 自动成本供货价）
 const crypto = require('crypto');
 const net = require('net');
+const dns = require('dns').promises;
 const cfg = require('./config');
 const { db, save, encrypt, decrypt } = require('./store');
 const core = require('./core');
@@ -197,10 +198,7 @@ function byDownstream(dn) {
   return found;
 }
 
-function isPrivateIpv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true;
-  const [a, b] = parts;
+function isPrivateIpv4Words(a, b) {
   if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
@@ -209,16 +207,58 @@ function isPrivateIpv4(ip) {
   if (a === 198 && (b === 18 || b === 19)) return true;
   return false;
 }
-function isPrivateHost(h) {
-  h = h.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+function isPrivateIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true;
+  return isPrivateIpv4Words(parts[0], parts[1]);
+}
+function parseCanonicalIpv6(raw) {
+  let s = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!s || s.includes('%') || net.isIP(s) !== 6) return null;
+  const lastColon = s.lastIndexOf(':');
+  if (lastColon !== -1 && s.slice(lastColon + 1).includes('.')) {
+    const p = s.slice(lastColon + 1).split('.').map(Number);
+    if (p.length !== 4 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return null;
+    const hi = ((p[0] << 8) | p[1]).toString(16);
+    const lo = ((p[2] << 8) | p[3]).toString(16);
+    s = `${s.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = halves.length === 2 ? 8 - left.length - right.length : 0;
+  if ((halves.length === 1 && left.length !== 8) || (halves.length === 2 && fill < 1)) return null;
+  const words = [...left, ...Array(fill).fill('0'), ...right].map((w) => parseInt(w, 16));
+  if (words.length !== 8 || words.some((w) => !Number.isInteger(w) || w < 0 || w > 0xffff)) return null;
+  return words;
+}
+function isPrivateHost(rawHost) {
+  const h = String(rawHost || '').trim().replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (!h || h.includes('%') || h === 'localhost' || h === 'metadata' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(h)) return true;
   const v = net.isIP(h);
   if (v === 4) return isPrivateIpv4(h);
   if (v === 6) {
-    if (h === '::1' || h === '::' || /^(0+:){7}0*1$/.test(h) || /^(0+:){7}0+$/.test(h)) return true;
-    if (/^(fc|fd|fe[89ab]|ff)/i.test(h)) return true;
-    const m4Dot = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    if (m4Dot) return isPrivateIpv4(m4Dot[1]);
+    const w = parseCanonicalIpv6(h);
+    if (!w) return true;
+    const zero6 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0;
+    if (zero6 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
+    // ::ffff:0:0/96 IPv4-mapped IPv6 (both dotted ::ffff:127.0.0.1 and hex ::ffff:7f00:1) & ::/96 IPv4-compatible
+    if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && (w[5] === 0xffff || w[5] === 0)) {
+      return isPrivateIpv4Words((w[6] >> 8) & 0xff, w[6] & 0xff);
+    }
+    // 64:ff9b::/96 NAT64
+    if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) {
+      return isPrivateIpv4Words((w[6] >> 8) & 0xff, w[6] & 0xff);
+    }
+    // 2002::/16 6to4
+    if (w[0] === 0x2002) {
+      return isPrivateIpv4Words((w[1] >> 8) & 0xff, w[1] & 0xff);
+    }
+    if ((w[0] & 0xfe00) === 0xfc00 || (w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xff00) === 0xff00) return true;
+    if (w[0] === 0x2001 && (w[1] === 0x0db8 || w[1] === 0x0000)) return true;
+    return false;
   }
   return false;
 }
@@ -226,25 +266,44 @@ function okCallbackUrl(u) {
   try {
     const x = new URL(u);
     if (x.username || x.password) return false;
-    const host = x.hostname.toLowerCase();
+    const host = x.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const allowed = allowHosts();
     if (allowed.length) {
       if (x.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(host) && allowed.includes(host)) return true;
-      return x.protocol === 'https:' && allowed.includes(host);
+      if (x.protocol !== 'https:' || !allowed.includes(host)) return false;
+      if (net.isIP(host)) return !isPrivateHost(host);
+      return !isPrivateHost(host);
     }
     if (x.protocol === 'https:') return !isPrivateHost(host);
     return x.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(host);
   } catch { return false; }
 }
+async function assertSafeCallbackUrlAsync(u) {
+  if (!okCallbackUrl(u)) return false;
+  try {
+    const x = new URL(u);
+    const host = x.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (x.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(host)) return true;
+    if (net.isIP(host)) return !isPrivateHost(host);
+    const addrs = await dns.lookup(host, { all: true, verbatim: true });
+    if (!Array.isArray(addrs) || !addrs.length) return false;
+    for (const entry of addrs) {
+      if (isPrivateHost(entry.address)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-function createOrder(b) {
+async function createOrder(b) {
   const dn = String(b.downstream_order_no || '').trim().slice(0, 100);
   if (!dn) return fail(400, 'bad_request', 'downstream_order_no is required');
   const old = byDownstream(dn);
   if (old) { olog(old, '重复下单请求，返回原订单'); save(); return { status: 200, body: { ok: true, order_id: old.id, order_no: old.order_no, status: old.status === 'delivered' ? 'paid' : old.status, amount: old.amount, currency: 'CNY' } }; }
   const qty = Number(b.quantity ?? 1);
   if (!Number.isInteger(qty) || qty < 1 || qty > 100) return fail(400, 'bad_request', 'quantity must be 1-100');
-  if (!b.callback_url || !okCallbackUrl(b.callback_url)) return fail(400, 'bad_request', 'callback_url must be https and match allowed host');
+  if (!b.callback_url || !(await assertSafeCallbackUrlAsync(b.callback_url))) return fail(400, 'bad_request', 'callback_url must be https, match allowed host, and resolve to public IP');
   const p = planBySku(b.sku_id);
   if (p && p.kind === 'vault') return createVaultOrder(b, p, dn, qty);
   if (!p || !isActive(p.key)) return fail(400, 'sku_unavailable', 'sku is unavailable');
@@ -294,7 +353,7 @@ function createVaultOrder(b, p, dn, qty) {
 }
 
 async function sendCallback(o, { manual = false } = {}) {
-  if (!configured() || !o.callback_url || !okCallbackUrl(o.callback_url)) return false;
+  if (!configured() || !o.callback_url || !(await assertSafeCallbackUrlAsync(o.callback_url))) return false;
   if (!manual && o.cb.status === 'ok') return true;
   if (o.cb.sending) return false;
   o.cb.sending = true;
@@ -383,7 +442,7 @@ async function handle(method, path, query, headers, raw, clientIp = '') {
     if (!item) return fail(404, 'product_unavailable', 'product not found');
     return { status: 200, body: { ok: true, product: item, item } };
   }
-  if (method === 'POST' && sub === '/orders') return createOrder(b);
+  if (method === 'POST' && sub === '/orders') return await createOrder(b);
   if (method === 'GET' && (m = sub.match(/^\/orders\/(\d+)$/))) {
     const o = Object.hasOwn(db.up_orders, m[1]) ? db.up_orders[m[1]] : null;
     return o ? { status: 200, body: orderView(o) } : fail(404, 'order_not_found', 'order not found');
@@ -549,5 +608,6 @@ function voidCodes(id) {
 module.exports = {
   handle, sign, configured, retryDue, adminView, setCredentials, setSkus, setMode, resend, voidCodes,
   refreshAutoPrices, refreshFunds, capacityOf, vaultSave, priceOf,
+  isPrivateHost, okCallbackUrl, assertSafeCallbackUrlAsync,
   _setFunds: (f) => { fundsFn = f; }, _fundsCache: () => fundsCache, _setCalc: (f) => { calcFactory = f; }, _lastSkew: () => lastSkew, _setFirstDelay: (ms) => { firstDelayMs = ms; },
 };

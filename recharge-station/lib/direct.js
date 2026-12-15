@@ -144,5 +144,10 @@ module.exports = {
   live, mock, StepError, interpret, userMsg,
   sleep: (ms) => sleep(ms),
   _setSleep: (f) => { sleep = f; },
-  pollIntervalMs: (mode) => (mode === 'live' ? 5000 : 1200 / cfg.MOCK_SPEED),
+  pollIntervalMs: (mode) => {
+    if (mode === 'live') return 5000;
+    const speed = Number(cfg.MOCK_SPEED);
+    const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
+    return Math.max(10, Math.round(1200 / safeSpeed));
+  },
 };

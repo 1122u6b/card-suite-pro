@@ -1,31 +1,8 @@
 <template>
   <div id="app" class="min-h-screen bg-background text-foreground flex flex-col">
-    <SuiteLicenseGuard />
-
-    <template v-if="shellReady">
-      <VaultLayout v-if="activeTemplate === 'vault' && !isResellerConsole">
-        <ErrorBoundary>
-          <RouterView v-slot="{ Component }">
-            <Transition name="page-fade" mode="out-in">
-              <component :is="Component" />
-            </Transition>
-          </RouterView>
-        </ErrorBoundary>
-      </VaultLayout>
-
-      <AtelierLayout v-else-if="activeTemplate === 'atelier' && !isResellerConsole">
-        <ErrorBoundary>
-          <RouterView v-slot="{ Component }">
-            <Transition name="page-fade" mode="out-in">
-              <component :is="Component" />
-            </Transition>
-          </RouterView>
-        </ErrorBoundary>
-      </AtelierLayout>
-
-      <template v-else>
-        <Navbar v-if="!isResellerConsole" />
-        <main class="flex-1" :class="isResellerConsole ? '' : 'pb-14 lg:pb-0'">
+    <template v-if="suiteLicenseState.valid">
+      <template v-if="shellReady">
+        <VaultLayout v-if="activeTemplate === 'vault' && !isResellerConsole">
           <ErrorBoundary>
             <RouterView v-slot="{ Component }">
               <Transition name="page-fade" mode="out-in">
@@ -33,16 +10,42 @@
               </Transition>
             </RouterView>
           </ErrorBoundary>
-        </main>
-        <Footer v-if="!isResellerConsole" />
-        <BackToTop v-if="!isResellerConsole" />
-        <MobileBottomNav v-if="!isResellerConsole" />
+        </VaultLayout>
+
+        <AtelierLayout v-else-if="activeTemplate === 'atelier' && !isResellerConsole">
+          <ErrorBoundary>
+            <RouterView v-slot="{ Component }">
+              <Transition name="page-fade" mode="out-in">
+                <component :is="Component" />
+              </Transition>
+            </RouterView>
+          </ErrorBoundary>
+        </AtelierLayout>
+
+        <template v-else>
+          <Navbar v-if="!isResellerConsole" />
+          <main class="flex-1" :class="isResellerConsole ? '' : 'pb-14 lg:pb-0'">
+            <ErrorBoundary>
+              <RouterView v-slot="{ Component }">
+                <Transition name="page-fade" mode="out-in">
+                  <component :is="Component" />
+                </Transition>
+              </RouterView>
+            </ErrorBoundary>
+          </main>
+          <Footer v-if="!isResellerConsole" />
+          <BackToTop v-if="!isResellerConsole" />
+          <MobileBottomNav v-if="!isResellerConsole" />
+        </template>
       </template>
+
+      <Loading :loading="appStore.loading" />
+      <Toast />
+      <ConfirmDialog />
     </template>
 
-    <Loading :loading="appStore.loading" />
-    <Toast />
-    <ConfirmDialog />
+    <SuiteLicenseGuard v-else-if="suiteLicenseState.checked" />
+    <Loading v-else :loading="true" />
   </div>
 </template>
 
@@ -51,7 +54,7 @@ import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from './stores/app'
 import { getActiveTemplate, hasTemplateHint, rememberTemplate } from './templates/registry'
-import { verifySuiteFrontendLicense } from './utils/suiteConfig'
+import { suiteLicenseState, verifySuiteFrontendLicense } from './utils/suiteConfig'
 import SuiteLicenseGuard from './components/SuiteLicenseGuard.vue'
 import Navbar from './components/Navbar.vue'
 import Footer from './components/Footer.vue'
@@ -77,8 +80,11 @@ if (!shellReady.value) {
 }
 watch(() => appStore.config?.storefront_template, (value) => rememberTemplate(value), { immediate: true })
 
+void verifySuiteFrontendLicense()
 onMounted(() => {
-  void verifySuiteFrontendLicense()
+  if (!suiteLicenseState.value.checked) {
+    void verifySuiteFrontendLicense()
+  }
 })
 </script>
 

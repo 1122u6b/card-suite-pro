@@ -406,9 +406,9 @@ async function halfCheck(raw) {
 }
 
 function stats() {
-  const day = (iso) => new Date(iso).toLocaleDateString('sv-SE');
+  const day = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
   const days = [];
-  for (let i = 6; i >= 0; i--) days.push(new Date(Date.now() - i * 86400e3).toLocaleDateString('sv-SE'));
+  for (let i = 6; i >= 0; i--) days.push(new Date(Date.now() - i * 86400e3).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }));
   const trend = Object.fromEntries(days.map((d) => [d, { date: d, submitted: 0, succeeded: 0, failed: 0 }]));
   const jobs = Object.values(db.jobs);
   const status = { succeeded: 0, failed: 0, running: 0, manual_review: 0 };

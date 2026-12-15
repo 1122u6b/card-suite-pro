@@ -1,12 +1,14 @@
 <template>
-  <div v-if="suiteLicenseState.checked && !suiteLicenseState.valid"
-    class="fixed inset-0 z-[999] flex items-center justify-center bg-background/95 p-6 backdrop-blur-xl">
+  <div v-if="!suiteLicenseState.valid"
+    class="flex min-h-screen flex-1 items-center justify-center bg-background p-6">
     <div class="w-full max-w-md rounded-3xl border bg-card p-8 text-center shadow-2xl">
       <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-danger/15 text-danger">
         <ShieldAlert class="h-7 w-7" />
       </div>
       <h2 class="text-xl font-bold text-foreground">商业授权未激活或域名未绑定</h2>
-      <p class="mt-3 text-sm leading-relaxed text-muted-foreground">{{ suiteLicenseState.reason }}</p>
+      <p class="mt-3 text-sm leading-relaxed text-muted-foreground">
+        {{ suiteLicenseState.reason || '当前站点未通过商业授权 Ed25519 数字签名校验' }}
+      </p>
       <div class="mt-6 rounded-2xl bg-secondary px-4 py-3 text-xs text-muted-foreground font-mono">
         HOST: {{ host }}
       </div>

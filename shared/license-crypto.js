@@ -35,19 +35,22 @@ function generateMasterKeyPair() {
 function normalizeHost(raw) {
   const s = String(raw || '').trim().toLowerCase()
     .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '')
-    .replace(/:\d+$/, '');
-  return s;
+    .replace(/\/.*$/, '');
+  if (s.startsWith('[')) {
+    const end = s.indexOf(']');
+    if (end > 0) return s.slice(1, end);
+  }
+  return s.replace(/:\d+$/, '');
 }
 
 function domainMatches(pattern, actualHost) {
   const p = normalizeHost(pattern);
   const h = normalizeHost(actualHost);
-  if (!p || !h) return false;
-  if (p === '*') return true;
+  if (!p || !h || p === '*') return false;
   if (p === h) return true;
   if (p.startsWith('*.')) {
     const base = p.slice(2);
+    if (!base || !base.includes('.')) return false;
     return h === base || h.endsWith('.' + base);
   }
   return false;
@@ -55,7 +58,7 @@ function domainMatches(pattern, actualHost) {
 
 function isLoopbackHost(host) {
   const h = normalizeHost(host);
-  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
 
 function computeMachineHash(customSalt = 'novapass-suite-v1') {
@@ -121,15 +124,41 @@ function verifyLicense(licenseDoc, publicKeyPem, opts = {}) {
     }
   }
 
-  if (opts.expectedRole && opts.requestHost && !isLoopbackHost(opts.requestHost)) {
-    const boundDomain = opts.expectedRole === 'shop' ? payload.shop_domain : payload.redeem_domain;
-    if (boundDomain && !domainMatches(boundDomain, opts.requestHost)) {
+  if (opts.expectedRole) {
+    if (opts.expectedRole === 'redeem' && payload.scope !== 'full_suite') {
       return {
         valid: false,
-        code: 'domain_mismatch',
-        reason: `当前访问域名 ${normalizeHost(opts.requestHost)} 未获授权（绑定域名：${boundDomain}）`,
+        code: 'scope_not_allowed',
+        reason: '当前证书为纯换皮授权（reskin_only），不可用于激活自助充值站后端（需 full_suite 全套授权）',
         payload,
       };
+    }
+
+    const boundDomain = normalizeHost(opts.expectedRole === 'shop' ? payload.shop_domain : payload.redeem_domain);
+    if (!boundDomain || boundDomain === '*') {
+      return {
+        valid: false,
+        code: 'missing_bound_domain',
+        reason: opts.expectedRole === 'shop'
+          ? '商业授权未绑定有效的卡网域名（shop_domain）'
+          : '商业授权未绑定有效的充值站域名（redeem_domain）',
+        payload,
+      };
+    }
+
+    if (!opts.skipDomainCheck) {
+      const reqHost = normalizeHost(opts.requestHost || '');
+      const allowTestLoopback = process.env.NODE_ENV === 'test'
+        && opts.isLoopbackSocket === true
+        && isLoopbackHost(reqHost);
+      if (!allowTestLoopback && (!reqHost || !domainMatches(boundDomain, reqHost))) {
+        return {
+          valid: false,
+          code: 'domain_mismatch',
+          reason: `当前访问域名 ${reqHost || '(未提供 Host)'} 未获授权（绑定域名：${boundDomain}）`,
+          payload,
+        };
+      }
     }
   }
 
